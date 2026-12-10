@@ -99,6 +99,13 @@ jobs:
           docker build -t rag-notas-api:ci .
           docker build -t rag-notas-web:ci web
           docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep ':ci'
+      # Las excepciones de nginx en .trivyignore.yaml valen mientras nginx no use ciertas funciones
+      # (mail, HTTP/2, TLS, subpeticiones...). Se comprueba sobre la configuración efectiva de la
+      # imagen (la de la imagen base más la nuestra), no solo sobre el fichero del repo.
+      - name: Condiciones de las excepciones de nginx (nginx -T)
+        run: >-
+          docker run --rm --entrypoint nginx rag-notas-web:ci -T
+          | python3 scripts/comprobar_nginx.py -
       - name: Configuración de los Dockerfiles (falla con HIGH o CRITICAL)
         run: >-
           docker run --rm -v "$PWD:/repo:ro" "$TRIVY_IMAGEN"
