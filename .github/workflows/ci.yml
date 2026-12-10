@@ -1,7 +1,7 @@
 # CI de rag-notas. En cada push a main y en cada pull request: tests de Python, tests y build de
 # Angular, búsqueda de secretos en todo el historial, build de las dos imágenes y análisis con Trivy.
-# Además, cada lunes, un análisis programado de las imágenes: detecta vulnerabilidades publicadas
-# después del último push, aunque no se haya tocado el código.
+# Además, cada lunes (y los jueves, de respaldo), un análisis programado de las imágenes: detecta
+# vulnerabilidades publicadas después del último push, aunque no se haya tocado el código.
 #
 # La evaluación (evaluate.py) no está aquí: necesita los modelos (4,3 GB), tarda minutos en CPU y la
 # de respuestas llama al LLM (cuota de Groq o un Ollama al que GitHub no llega). Se ejecuta a mano y
@@ -17,6 +17,10 @@ on:
   pull_request:
   schedule:
     - cron: "17 6 * * 1"        # lunes, 06:17 UTC
+    # Respaldo: el 2026-12-07 un error interno de GitHub (startup_failure, sin llegar a crear jobs)
+    # dejó una semana sin análisis. El correo de GitHub avisa del fallo, pero no relanza nada.
+    # Hora poco redonda: a las horas en punto se acumulan los programados de todo GitHub y se retrasan.
+    - cron: "43 14 * * 4"       # jueves, 14:43 UTC
   workflow_dispatch:
 
 # Mínimo privilegio: el token de GitHub del workflow solo puede leer el repo.
