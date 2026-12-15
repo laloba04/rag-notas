@@ -4,6 +4,8 @@
 
 Asistente de preguntas y respuestas sobre documentación técnica en español, construido con RAG (Retrieval-Augmented Generation): busca en los documentos los fragmentos relevantes para cada pregunta y responde a partir de ellos.
 
+**Para quién.** Proyecto de aprendizaje para enseñar cómo se construye, se mide y se protege un RAG de principio a fin. También sirve de referencia para quien quiera montar un asistente sobre documentación interna en español con control de acceso.
+
 ![La demo publicada: "¿Para qué sirve git stash?" en modo grafo, de la portada a la respuesta con su nota al margen y la traza](docs/demo.gif)
 
 *La demo publicada, a velocidad real (la respuesta tarda 14,5 s; el GIF dura 21,7 s), capturada el 23-11-2026 con Chrome.*
@@ -13,6 +15,14 @@ Asistente de preguntas y respuestas sobre documentación técnica en español, c
 > Proyecto personal de aprendizaje y portfolio. Cada etapa se implementó primero sin frameworks para entender qué hace, y se midió antes de pasar a la siguiente. El CI sigue revisándolo cada semana: los lunes (y los jueves, de respaldo) vuelve a construir las imágenes y las analiza con Trivy, para detectar vulnerabilidades nuevas aunque el código no cambie (GitHub desactiva ese análisis programado si el repositorio pasa 60 días sin actividad).
 
 **Estado actual:** ingesta, búsqueda vectorial, reranker, generación de respuestas con citas, una capa agéntica y correctiva con LangGraph y evaluación de recuperación y respuestas. La búsqueda híbrida (vectorial + BM25) está implementada y medida, pero desactivada por defecto porque no mejora. Tiene filtro por permisos en la búsqueda y mitigaciones de prompt injection, medidas con una prueba de 6 ataques. El LLM es local por defecto (Ollama) y, como opción, por API (Groq), sin que ningún fragmento restringido salga hacia el proveedor externo. Un servidor MCP expone la búsqueda y el grafo como herramientas para cualquier asistente compatible, con el acceso fijo a lo público. Una API con FastAPI (con el progreso del grafo por SSE) y un frontend en Angular permiten usarlo desde el navegador. Todo se ejecuta con Docker (nginx delante y docker-compose), y un CI en GitHub Actions pasa los tests, busca secretos con Gitleaks y analiza las imágenes con Trivy. No hay despliegue en vivo: la demo pública es la web reproduciendo respuestas reales grabadas, en GitHub Pages.
+
+## Documentación
+
+- [`docs/arquitectura.md`](docs/arquitectura.md): las piezas, cómo se comunican (con la frontera de seguridad), el grafo y el recorrido de una pregunta.
+- [`docs/decisiones.md`](docs/decisiones.md): cada decisión técnica con sus alternativas, su porqué, sus consecuencias y su fuente.
+- [`docs/problemas.md`](docs/problemas.md): los problemas encontrados durante el desarrollo y cómo se resolvieron.
+- [`docs/corpus.md`](docs/corpus.md): los documentos del corpus y el conjunto de evaluación.
+- [`docs/grafo.md`](docs/grafo.md): el diagrama del grafo, generado desde el código.
 
 ## Arquitectura
 
@@ -27,76 +37,7 @@ Dos formas de responder, que comparten la búsqueda (`retrieve.buscar`) y el pro
 - **CI** (`.github/workflows/ci.yml`, GitHub Actions): tests, Gitleaks y Trivy ([ver más abajo](#integración-continua)).
 - **Demo grabada** (`scripts/grabar_demo.py`, `.github/workflows/pages.yml`): la web en GitHub Pages, reproduciendo respuestas grabadas de la API real ([ver más abajo](#demo-grabada)).
 
-Cómo encajan las piezas (las flechas rojas discontinuas son lo que sale de nuestra red, y solo llevan fragmentos públicos):
-
-```mermaid
-flowchart LR
-    nav["Navegador"]
-    asis["Asistente MCP<br/>(modelo externo)"]
-    groq["Groq<br/>(externo, opcional)"]
-    pages["GitHub Pages<br/>demo grabada"]
-
-    subgraph red["Nuestra red (aquí está lo restringido)"]
-        nginx["nginx<br/>Angular + CSP"]
-        api["api.py<br/>acceso: público"]
-        mcp["mcp_server.py<br/>acceso: público"]
-        cli["CLI<br/>acceso a elegir"]
-        serv["servicio.py<br/>comprobaciones"]
-        resp["grafo.py o<br/>generate.py"]
-        ret["retrieve.buscar<br/>Chroma + reranker"]
-        ollama["Ollama<br/>(local)"]
-    end
-
-    nav --> nginx -- "/api/" --> api
-    asis -- stdio --> mcp
-    api & mcp -.- serv
-    api & mcp --> resp
-    api & mcp --> ret
-    cli --> resp
-    resp --> ret
-    resp --> ollama
-    resp -- "solo público" --> groq
-    api -- "solo público" --> nav
-    mcp -- "solo público" --> asis
-    api -. "grabar_demo.py" .-> pages
-
-    linkStyle 12,13,14 stroke:#b3261e,stroke-width:2px,stroke-dasharray:5
-```
-
-- **Dos puertas con acceso fijo a lo público:** la API y el servidor MCP llaman directamente a `retrieve.buscar`, `grafo.responder` y `generate.responder`, siempre con `config.ACCESO_POR_DEFECTO`. Las dos usan `servicio.py` para las comprobaciones comunes. Solo la línea de comandos puede pedir `--acceso=publico,restringido`.
-- **Lo restringido nunca cruza la línea roja.** Antes de enviar fragmentos a un LLM externo (Groq), `config.comprobar_envio` falla en cerrado si alguno no es público. Antes de devolver nada al navegador o al asistente MCP, `servicio.comprobar_salida` hace la misma comprobación. Ollama cuenta como proveedor local (`PROVEEDORES_LOCALES`): se da por hecho que corre en la propia red.
-- **Docker:** nginx y la API van en contenedores, en una red interna de compose. La API no publica puertos, y Chroma va embebido en su proceso, con la colección y los modelos en volúmenes. El servicio `ollama` del compose es opcional (perfil `ollama`); si no se usa, `OLLAMA_URL` (en `.env`) apunta a otro Ollama de la red. El servidor MCP corre fuera de Docker, con su `chroma/` local.
-
-El grafo:
-
-```mermaid
-graph TD;
-	__start__([<p>__start__</p>]):::first
-	decidir(decidir)
-	responder_directo(responder_directo)
-	recuperar(recuperar)
-	evaluar(evaluar)
-	reescribir(reescribir)
-	generar(generar)
-	sin_respuesta(sin_respuesta)
-	__end__([<p>__end__</p>]):::last
-	__start__ --> decidir;
-	decidir -.-> recuperar;
-	decidir -.-> responder_directo;
-	evaluar -.-> generar;
-	evaluar -.-> reescribir;
-	evaluar -.-> sin_respuesta;
-	recuperar --> evaluar;
-	reescribir --> recuperar;
-	generar --> __end__;
-	responder_directo --> __end__;
-	sin_respuesta --> __end__;
-	classDef default fill:#f2f0ff,line-height:1.2
-	classDef first fill-opacity:0
-	classDef last fill:#bfb6fc
-```
-
-Diagrama generado con `app.get_graph().draw_mermaid()` (`python scripts/dibujar_grafo.py`, también en [`docs/grafo.md`](docs/grafo.md)). Las flechas discontinuas son aristas condicionales.
+El diagrama de cómo se comunican las piezas (con la frontera de seguridad), el del grafo y el recorrido de una pregunta están en [`docs/arquitectura.md`](docs/arquitectura.md).
 
 ## Corpus
 
@@ -453,52 +394,29 @@ Pod es un recurso de nivel superior en la API REST de Kubernetes. [...]
 
 ## Decisiones técnicas
 
-| Decisión | Motivo |
-|---|---|
-| Embeddings `intfloat/multilingual-e5-large` en local | Documentos en español; los datos no salen de la máquina |
-| Troceado en dos fases: por cabeceras Markdown y después en fragmentos de 800 caracteres con 100 de solape | Cada fragmento pertenece a una sola sección. El tamaño es un punto de partida, pendiente de comparar con otros |
-| Ruta de secciones al inicio de cada fragmento (p. ej. `Pods > Uso de Pods`) | El fragmento conserva su contexto aunque se recupere suelto |
-| Reranker cross-encoder `BAAI/bge-reranker-v2-m3` sobre 25 candidatos | +0,08 de recall@1 a cambio de ~8 s por consulta en CPU. Con GPU el coste bajaría mucho |
-| LLM local `qwen2.5:14b` con Ollama, servido desde otro equipo de la red con GPU (RTX 4080) | Sin coste por consulta y los documentos no salen de la red local. El firewall solo admite conexiones del equipo de desarrollo, porque Ollama no tiene autenticación |
-| Prompt que obliga a usar solo el contexto, con una frase fija para "no lo tengo" y citas `[n]` | Permitir explícitamente el "no lo sé" reduce las invenciones; las citas hacen la respuesta auditable. Las citas a fragmentos inexistentes se detectan en post-proceso |
-| Capa agéntica y correctiva en un solo `StateGraph` de LangGraph | El flujo (decidir, evaluar, reintentar) queda explícito, se puede dibujar y se prueba nodo a nodo. Reutiliza la búsqueda y el prompt del pipeline directo, sin reimplementarlos |
-| `decidir` con salida estructurada en categorías; solo las sociales van a `directo` | Ante la duda, buscar: responder un dato técnico de memoria es peor que tardar unos segundos más. Si el LLM falla al clasificar, también se busca |
-| Evaluación de relevancia configurable: puntuación del reranker con umbral 0,5 o LLM juez sí/no | El reranker ya puntúa cada fragmento al buscar, así que filtrar no cuesta nada (0,00 s frente a 2,59 s del juez). 0,5 es la frontera de decisión de su salida (una probabilidad); no se calibra con 28 preguntas para no sobreajustar |
-| Máximo 1 reescritura | Si una reformulación no encuentra nada relevante, lo más probable es que el corpus no tenga la respuesta; cada reintento cuesta ~10 s de búsqueda |
-| Límites: 10 pasos de grafo, timeout por paso y por llamada al LLM | El camino más largo posible son 7 pasos; el límite corta cualquier bucle por error. Si se supera un límite, la respuesta es "No lo tengo" |
-| Proveedor y modelo del LLM solo en `.env`, con una sola fábrica (`config.crear_llm()`) para Ollama y Groq | Cambiar de modelo o de proveedor no toca el código, y el pipeline directo y el grafo no pueden usar LLM distintos por error. Si falta el modelo o la clave, el programa falla con un mensaje claro. Ollama por defecto: los datos solo salen de la red si se elige así |
-| Comprobación de cada fragmento antes de enviarlo a un proveedor externo | El filtro de la búsqueda depende del acceso de quien pregunta; esto depende de adónde van los datos. Con acceso total y Groq, lo restringido no sale, y se avisa con un error en vez de quitarlo en silencio |
-| Trazas en JSON por línea con ruta, reintentos, latencia por nodo y fragmentos antes/después de evaluar | Permite auditar cada respuesta. De la pregunta solo se guarda un hash y su longitud, no el texto |
-| Dependencias del grafo inyectadas (LLM y búsqueda) | Los tests prueban el enrutado con funciones simuladas, sin Ollama ni modelos (234 tests de Python en ~5 s, contando los de RRF, permisos, prompt injection, la fábrica del LLM, el bloqueo hacia proveedores externos, las métricas, el juez, el servidor MCP, la API y las condiciones de las excepciones de nginx; el frontend tiene 56 más, con Vitest, en ~4 s) |
-| Búsqueda híbrida (BM25 + vectorial con Reciprocal Rank Fusion, k=60) antes del reranker, desactivada por defecto | Implementada y medida, pero no mejora (ver resultados). RRF combina puestos, no puntuaciones, porque las de BM25 y las del coseno no son comparables; k=60 es el valor del artículo original. Se mantiene en el código para poder medirla con otros corpus |
-| Índice BM25 en memoria, construido con los mismos fragmentos de Chroma | Con 610 fragmentos, leerlos de Chroma y construir el índice tarda 0,08 s y no hay que mantener otro almacén. En producción usaría la búsqueda de texto completo de la base de datos (Postgres con `tsvector` y configuración en español) u OpenSearch, que se actualizan con cada documento y no ocupan memoria del proceso |
-| Filtro por permisos en la búsqueda (`where` de Chroma sobre el metadato `confidencialidad`), por defecto solo `publico` | Lo que no se recupera no puede llegar al LLM. Filtrarlo en el prompt ("no uses los documentos restringidos") dependería de que el modelo obedezca, y el LLM no es un control de acceso. Ver [Seguridad](#seguridad) |
-| Validación de salida por estructura (cita válida o "No lo tengo"), no por palabras prohibidas | Buscar la palabra del ataque bajaría el contador de la prueba sin proteger de nada. En caso de duda, falla en cerrado |
-| Juez propio con salida estructurada (Pydantic), no Ragas | Una sola llamada por respuesta devuelve fidelidad (afirmación a afirmación) y corrección. Ragas hace varias llamadas por respuesta, y con el límite de tokens por minuto del plan gratuito de Groq sería mucho más lento; además, el juez propio se puede leer y explicar entero |
-| Juez distinto del generador (Groq `gpt-oss-120b` frente a `qwen2.5:14b` local) | Un modelo que se juzga a sí mismo tiende a darse por bueno. Si el juez es el mismo, la evaluación lo avisa y lo apunta en el JSON (`juez_igual_a_generador`) |
-| Un error del juez nunca es un veredicto | Ante un 429 o un error transitorio se reintenta (respetando `retry-after` o con espera exponencial). Si sigue fallando, la respuesta queda "sin juzgar", fuera de los porcentajes y contada aparte. Antes de calcular nada se comprueba que no hay veredictos vacíos o con error mezclados con los válidos |
-| Servidor MCP con el SDK oficial de Python (`mcp` 2.3, clase `MCPServer`, que en la versión 1 se llamaba `FastMCP`) y transporte stdio | MCP es el protocolo estándar para dar herramientas a un asistente, así que sirve para cualquier cliente compatible sin código propio para cada uno. Stdio no abre ningún puerto: el servidor solo habla con el proceso que lo arranca |
-| Dos herramientas: una sin LLM (`buscar_documentacion`) y otra con el grafo (`preguntar`) | El asistente ya es un LLM: muchas veces le basta con leer los fragmentos y redactar él. La búsqueda funciona aunque el equipo de Ollama esté apagado |
-| El MCP reutiliza `retrieve.buscar`, `grafo.responder`, `config.ACCESO_POR_DEFECTO`, `config.comprobar_envio` y el delimitador del prompt (sacado a `generate.documentos_delimitados` sin cambiar el prompt ya medido) | Una sola implementación de cada control: si mejora el delimitador o el bloqueo, mejora también para el MCP |
-| Salida en texto con el delimitador y un aviso, no en JSON | Lo que lee el modelo es el texto; el aviso y las etiquetas tienen que llegarle igual que al LLM del pipeline |
-| `k` fuera de 1-10 se ajusta y se avisa en la salida, en vez de dar error | Un modelo que pide `k=50` recibe algo útil y sabe qué ha pasado; el límite evita respuestas enormes que llenen el contexto del asistente |
-| El docstring de cada herramienta dice qué cubre la documentación y qué no | Es la descripción que ve el modelo para decidir cuándo usarla: si no dice que solo hay Kubernetes, Git y HTTP, la llamará para cualquier cosa |
-| Evaluación por contenido (`texto_esperado`), no por id de fragmento | Se puede cambiar el troceado sin rehacer el conjunto de evaluación |
-| SSE en vez de WebSocket para el progreso | La comunicación va en un solo sentido (del servidor al navegador) y es HTTP normal: pasa por nginx sin configuración especial |
-| Un solo origen: nginx sirve el frontend y reenvía `/api/` a la API | Sin CORS que abrir, y la API no publica puertos |
-| Proxy de confianza por IP fija (la de nginx), no por red | Desde el host se llega a la API por la puerta de enlace de la red de Docker: confiar en toda la red dejaría falsear `X-Forwarded-For` y saltarse el límite por IP |
-| Modelos en un volumen, no en la imagen | Son 4,3 GB: en la imagen, cada construcción y cada subida los repetiría. A cambio, el primer arranque los descarga (~10 min medidos) |
-| 503 "arrancando" de nginx cuando la API no responde, y nombre de la API resuelto en cada petición | Un 502 en HTML no dice nada y la web lo tomaba por "sin conexión". Con un error en el mismo formato que los de la API, la web sabe esperar y reintentar sola. Resolver en cada petición evita que nginx dependa del orden de arranque de los contenedores |
-| CSP con nonce para los estilos de Angular | Sin `'unsafe-inline'`, que permitiría estilos inyectados; nginx genera un nonce distinto en cada petición |
-| Markdown con un analizador propio y solo un subconjunto (negrita, código, listas), sin `innerHTML` | Las respuestas del modelo usan bloques de código y negrita, y en texto plano se leían mal. Una librería de Markdown genera HTML que habría que sanear; el analizador propio devuelve datos y no sabe crear imágenes ni enlaces, así que no hay nada que sanear |
-| Tailwind compilado en el build, no por CDN | Sale un `.css` estático del propio origen, así que la CSP no cambia. La versión por CDN mete un script externo y estilos en línea, que la CSP bloquearía |
-| Fuentes (IBM Plex) desde npm, servidas por nuestro nginx | Sin peticiones a Google Fonts ni a otros servidores (`font-src 'self'`), y con la versión fijada en `package-lock.json` como cualquier dependencia |
-| Las posiciones de las barras y las notas, por enlace de estilo de Angular (CSSOM) | La CSP bloquea los atributos `style=""` del HTML, pero no los cambios de estilo desde JavaScript |
-| El CI falla solo con vulnerabilidades que tienen arreglo | Lo que no tiene arreglo no se resuelve actualizando: bloquear por ello dejaría el CI en rojo sin nada que hacer. Se ve en el informe y las excepciones caducan |
+Las 43 decisiones, cada una con sus alternativas, su porqué, sus consecuencias y su fuente (commit o fichero), están en [`docs/decisiones.md`](docs/decisiones.md). Las principales:
+
+- **El filtro por permisos va en la recuperación, no en el prompt.** Lo que no se recupera no puede llegar al LLM; pedirle al modelo que no use lo restringido dependería de que obedezca.
+- **Nada restringido sale hacia fuera.** Antes de enviar fragmentos a un proveedor externo (Groq) o de devolverlos por el servidor MCP o la API, cada fragmento se comprueba y, si no es público, falla en cerrado.
+- **El juez es distinto del generador** (Groq `gpt-oss-120b` frente a `qwen2.5:14b` local): un modelo que se juzga a sí mismo tiende a darse por bueno.
+- **El streaming es de los nodos del grafo, no de los tokens:** la respuesta solo sale cuando ha pasado la validación de salida.
+- **El CI falla solo con vulnerabilidades que tienen arreglo:** lo que no lo tiene no se resuelve actualizando, y se ve en el informe.
+- **Las excepciones de Trivy caducan y sus condiciones se comprueban solas** (`scripts/comprobar_nginx.py`), en los tests y en el CI.
 
 ## Stack
 
-Python · ChromaDB · sentence-transformers · LangChain · LangGraph · MCP · Ollama · Groq · FastAPI · pytest · Angular · Tailwind CSS · Vitest · nginx · Docker · GitHub Actions · Gitleaks · Trivy
+Versiones fijadas en `requirements.txt`, `web/package.json`, `web/.nvmrc`, los `Dockerfile`, `docker-compose.yml` y `.github/workflows/ci.yml`:
+
+| Parte | Versiones |
+|---|---|
+| Lenguaje y modelos | Python 3.12 (imagen `python:3.12.16-slim-trixie`) · torch 2.14.0+cpu · sentence-transformers 6.1.0 (`intfloat/multilingual-e5-large`, `BAAI/bge-reranker-v2-m3`) |
+| Búsqueda | ChromaDB 1.5.9 · rank-bm25 0.2.2 |
+| LLM y grafo | LangGraph 1.2.17 · langchain-core 1.6.6 · langchain-ollama 1.1.0 · langchain-groq 1.1.3 · Ollama 0.40.15 (imagen del perfil opcional) con `qwen2.5:14b` · Groq `openai/gpt-oss-120b` |
+| API y MCP | FastAPI 0.165.0 · uvicorn 0.54.0 · Pydantic 2.13.5 · mcp 2.3.0 |
+| Frontend | Angular 22.2.5 · TypeScript 6.0.3 · Tailwind CSS 4.3.5 · Node 22.23.4 |
+| Tests | pytest 9.1.1 · Vitest 5.1.0 |
+| Contenedores | Docker con compose · nginx 1.30.6 (`nginx-unprivileged`, Alpine), **pendiente de actualizar**: sus vulnerabilidades son excepciones de Trivy hasta el 2026-12-24 (ver [Limitaciones](#limitaciones)) |
+| CI | GitHub Actions · Gitleaks 8.30.1 · Trivy 0.76.2 |
 
 ## Limitaciones
 
@@ -618,7 +536,7 @@ El código lo he escrito con Claude Code (Anthropic) como asistente. Mi trabajo
 ha sido decidir qué construir y en qué orden, plantear cada etapa, revisar los
 cambios, ejecutar y leer las evaluaciones, y decidir qué contar en este README,
 incluido lo que no funciona. La revisión manual del juez la decidí yo caso a
-caso, y en un caso (pregunta 8) cambié mi marca al repasarla. Las decisiones de la tabla de decisiones técnicas las puedo explicar
+caso, y en un caso (pregunta 8) cambié mi marca al repasarla. Las decisiones de [docs/decisiones.md](docs/decisiones.md) las puedo explicar
 una a una.
 
 En la parte de aplicación (API, frontend, Docker, CI y demo) planteé las fases y
@@ -654,6 +572,9 @@ docker-compose.yml     API + frontend (y Ollama opcional, con el perfil ollama)
 .trivyignore.yaml      excepciones de Trivy, con motivo, condición y caducidad
 .gitleaksignore        falsos positivos de Gitleaks, por huella exacta
 tests/                 tests del grafo (LLM simulado), de la fusión RRF, del filtro por permisos, de las mitigaciones, de la fábrica del LLM, del servidor MCP, de la API, de la grabación de la demo y de la configuración de nginx
+docs/arquitectura.md   piezas, diagramas y recorrido de una pregunta
+docs/decisiones.md     decisiones técnicas, con alternativas y fuente
+docs/problemas.md      problemas resueltos durante el desarrollo
 docs/grafo.md          diagrama del grafo
 docs/demo.gif          el GIF del principio (la demo publicada, a velocidad real)
 data/                  los 20 documentos del corpus
