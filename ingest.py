@@ -9,6 +9,8 @@ import chromadb
 import frontmatter
 from chromadb.utils import embedding_functions
 
+import config  # noqa: F401  (desactiva los kernels del Hub antes de cargar el modelo)
+
 # Modelo que convierte texto en vectores (embeddings). Multilingüe, así que entiende español.
 MODELO = "intfloat/multilingual-e5-large"
 

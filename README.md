@@ -47,7 +47,7 @@ El diagrama de cómo se comunican las piezas (con la frontera de seguridad), el 
 
 ### Recuperación
 
-Evaluada sobre las 23 preguntas del conjunto que tienen respuesta en el corpus. Un acierto es que alguno de los k primeros fragmentos recuperados sea del documento esperado y contenga el texto de la respuesta. Esta tabla y la de respuestas miden calidad, así que se calculan con acceso total (también lo restringido); el filtro por permisos se mide aparte, en [Seguridad](#seguridad). Al añadir el filtro se repitió la evaluación con acceso total y los puestos de las 23 preguntas salieron idénticos en las 4 configuraciones (`eval/resultados/2026-11-03_1040` a `_1046`). Se repitió otra vez al añadir el MRR, con el LLM ya configurable, y de nuevo con los mismos puestos en las 23 preguntas (`eval/resultados/2026-11-21_1033` a `_1040`, de donde sale esta tabla).
+Evaluada sobre las 23 preguntas del conjunto que tienen respuesta en el corpus. Un acierto es que alguno de los k primeros fragmentos recuperados sea del documento esperado y contenga el texto de la respuesta. Esta tabla y la de respuestas miden calidad, así que se calculan con acceso total (también lo restringido); el filtro por permisos se mide aparte, en [Seguridad](#seguridad). Al añadir el filtro se repitió la evaluación con acceso total y los puestos de las 23 preguntas salieron idénticos en las 4 configuraciones (`eval/resultados/2026-11-03_1040` a `_1046`). Se repitió otra vez al añadir el MRR, con el LLM ya configurable, y de nuevo con los mismos puestos en las 23 preguntas (`eval/resultados/2026-11-21_1033` a `_1040`, de donde sale esta tabla). Se repitió al actualizar transformers (2026-12-25, `eval/resultados/2026-12-25_1603` a `_1610`), con los mismos puestos en las 23 preguntas.
 
 **MRR@10** (Mean Reciprocal Rank) usa la misma definición de acierto: es la media de 1/puesto del primer fragmento correcto (1 si sale primero, 0,5 si sale segundo, 0 si no está entre los 10 primeros). El recall@5 dice si el fragmento correcto llega al LLM; el MRR, además, lo arriba que llega.
 
@@ -249,6 +249,10 @@ Lo que devuelven las herramientas MCP lo lee el modelo del asistente que las lla
 - **Sin puertos abiertos.** El transporte es stdio: el asistente arranca el servidor como un proceso hijo y hablan por la entrada y la salida estándar. No escucha en la red, así que no hay nada que proteger con el firewall.
 - **Nada por stdout salvo el protocolo.** Con stdio, un `print` corrompería los mensajes. Los logs van a stderr (y el SDK desvía además la salida estándar mientras el servidor corre) y no guardan la pregunta, igual que las trazas del grafo.
 
+### Código del Hub al cargar los modelos
+
+transformers 5.25 trae `kernels`, que puede descargar código del Hub y ejecutarlo al cargar un modelo. Aquí no lo hacía, porque los modelos corren en CPU y sus kernels son para GPU; está desactivado (`USE_HUB_KERNELS=NO`, en `config.py` y en el `Dockerfile`) para que no dependa del hardware.
+
 ### Relación con el OWASP Top 10 para aplicaciones LLM (2025)
 
 | Riesgo | Qué hay en este proyecto |
@@ -409,13 +413,13 @@ Versiones fijadas en `requirements.txt`, `web/package.json`, `web/.nvmrc`, los `
 
 | Parte | Versiones |
 |---|---|
-| Lenguaje y modelos | Python 3.12 (imagen `python:3.12.16-slim-trixie`) · torch 2.14.0+cpu · sentence-transformers 6.1.0 (`intfloat/multilingual-e5-large`, `BAAI/bge-reranker-v2-m3`) |
+| Lenguaje y modelos | Python 3.12 (imagen `python:3.12.16-slim-trixie`) · torch 2.14.0+cpu · sentence-transformers 6.2.0 (`intfloat/multilingual-e5-large`, `BAAI/bge-reranker-v2-m3`) · transformers 5.25.0 |
 | Búsqueda | ChromaDB 1.5.9 · rank-bm25 0.2.2 |
 | LLM y grafo | LangGraph 1.2.17 · langchain-core 1.6.6 · langchain-ollama 1.1.0 · langchain-groq 1.1.3 · Ollama 0.40.15 (imagen del perfil opcional) con `qwen2.5:14b` · Groq `openai/gpt-oss-120b` |
 | API y MCP | FastAPI 0.165.0 · uvicorn 0.54.0 · Pydantic 2.13.5 · mcp 2.3.0 |
 | Frontend | Angular 22.2.5 · TypeScript 6.0.3 · Tailwind CSS 4.3.5 · Node 22.23.4 |
 | Tests | pytest 9.1.1 · Vitest 5.1.0 |
-| Contenedores | Docker con compose · nginx 1.30.6 (`nginx-unprivileged`, Alpine), **pendiente de actualizar**: sus vulnerabilidades son excepciones de Trivy hasta el 2026-12-24 (ver [Limitaciones](#limitaciones)) |
+| Contenedores | Docker con compose · nginx 1.30.9 (`nginx/nginx-unprivileged`, Alpine) |
 | CI | GitHub Actions · Gitleaks 8.30.1 · Trivy 0.76.2 |
 
 ## Limitaciones
@@ -435,8 +439,6 @@ Versiones fijadas en `requirements.txt`, `web/package.json`, `web/.nvmrc`, los `
 - Los modelos se ejecutan en CPU: la primera ingesta tarda varios minutos y el reranker añade unos 8 s por consulta.
 - Docker Engine instalado como snap (Ubuntu) no ejecuta nada en un contenedor con `no-new-privileges` ("exec ...: operation not permitted"), ni siquiera la imagen base de Python, y a veces tampoco deja parar contenedores ("cannot stop container: permission denied"). `docker-compose.yml` mantiene esa opción. Para probar con el snap, se usa un `docker-compose.snap.yml` local (no se sube) que la quita: `docker compose -f docker-compose.yml -f docker-compose.snap.yml up -d`. Con Docker Desktop no pasa (comprobado); con el Docker de los repositorios oficiales no se ha probado.
 - Trivy (2026-11-22) encuentra en la imagen de la API 50 vulnerabilidades HIGH de Debian 13 y 4 de chromadb 1.5.9 (2 CRITICAL) que aún no tienen arreglo. Las de chromadb afectan al servidor HTTP de Chroma (su API REST y la autorización entre inquilinos), que este proyecto no arranca: Chroma va embebido en el proceso (`PersistentClient`). Las de Debian no se han revisado una a una.
-- nginx 1.30.6 tiene 6 vulnerabilidades HIGH o CRITICAL arregladas en 1.30.7 (2026-11-18). La imagen oficial `nginx:1.30.7-alpine` existe, pero la de `nginx-unprivileged` sigue sin publicarse (comprobado el 2026-12-10). Ninguna se aplica a esta configuración (no usa mail, HTTP/2, HTTP/3, TLS en nginx ni subpeticiones): son excepciones en `.trivyignore.yaml`, revisadas el 2026-12-10, que caducan el 2026-12-24. Si para entonces sigue sin haber imagen, el plan es pasar a la imagen oficial de nginx 1.30.9 (cuando tenga dos semanas) configurada para correr sin root. Desde la 1.30.7 han salido la 1.30.8 y la 1.30.9 con 7 vulnerabilidades más; Trivy aún no las marca, y por la configuración tampoco nos afectan.
-- Una condición de esas excepciones dejó de cumplirse sin que nadie lo viera. La de CVE-2026-123634 (fallo del `resolver`) decía «mientras `proxy_pass` apunte a un nombre fijo», y el commit `4685dd8` (el 503 cuando la API no responde) añadió `resolver` y un `proxy_pass` con variable. No se revisó hasta que caducó la excepción y el CI falló, el 2026-12-10. Sigue sin aplicar, porque el fallo necesita además subpeticiones y esta configuración no crea ninguna. Desde entonces las condiciones se comprueban solas: `scripts/comprobar_nginx.py` falla si nginx usa alguna directiva que invalide una excepción, y lo ejecutan los tests (sobre `web/nginx.conf`) y el CI (sobre `nginx -T` de la imagen).
 - GitHub desactiva los workflows programados de un repositorio público tras 60 días sin actividad: los análisis programados (lunes y jueves) dejan de ejecutarse si el repositorio se queda quieto.
 - No hay despliegue en vivo: la API necesita unos 4 GiB de RAM residentes y ningún plan gratuito sin tarjeta los da (ver [Demo grabada](#demo-grabada)). La demo pública solo reproduce 4 preguntas grabadas, en los dos modos; no admite preguntas libres y no se actualiza sola si cambia el código o el corpus (hay que volver a grabarla).
 - En la demo, la CSP va en un `<meta>`, porque GitHub Pages no permite cabeceras propias: no hay `frame-ancestors`, así que la página se puede meter en un iframe de otra web. Como no tiene formularios ni datos de quien la visita, el riesgo es bajo.
@@ -465,7 +467,7 @@ python evaluate.py --juzgar       # juez de fidelidad y corrección sobre los ú
 python evaluate.py --acuerdo eval/revision/<fichero>.json  # % de acuerdo con el juez, tras revisar la muestra a mano
 python scripts/prueba_injection.py  # 6 ataques de prompt injection, con y sin mitigaciones (~6 min)
 python scripts/probar_mcp.py      # el servidor MCP por stdio, con cuatro preguntas (necesita el LLM)
-python -m pytest                  # 234 tests sin LLM ni modelos (~5 s)
+python -m pytest                  # 243 tests sin LLM ni modelos (~5 s)
 (cd web && npx ng test --watch=false)  # 56 tests del frontend con Vitest (~4 s)
 ```
 
@@ -517,12 +519,12 @@ Los tiempos en frío dependen sobre todo de la velocidad de descarga desde Huggi
 | Tests de Python | `pytest` sin `.env`, sin `chroma/` y sin modelos (dobles y colecciones en memoria) | falla algún test |
 | Tests y build de Angular | `npm ci`, `ng test` y `ng build` | falla algún test o el build |
 | Secretos (Gitleaks) | todo el historial, no solo el último commit: un secreto borrado sigue en los commits viejos | aparece un secreto que no está en `.gitleaksignore` |
-| Imágenes y Trivy | construye las dos imágenes, comprueba las condiciones de las excepciones de nginx sobre `nginx -T`, revisa los Dockerfiles (`trivy config`) y las vulnerabilidades de las imágenes | nginx usa algo que invalida una excepción, hay un fallo de configuración HIGH o CRITICAL, o una vulnerabilidad HIGH o CRITICAL **que ya tenga arreglo** |
+| Imágenes y Trivy | construye las dos imágenes, comprueba las condiciones de las excepciones de nginx sobre `nginx -T`, revisa los Dockerfiles (`trivy config`) y las vulnerabilidades de las dos imágenes (las analiza todas y falla al final) | nginx usa algo que invalida una excepción, hay un fallo de configuración HIGH o CRITICAL, o una vulnerabilidad HIGH o CRITICAL **que ya tenga arreglo** |
 | Análisis programado (lunes 06:17 UTC; respaldo el jueves 14:43 UTC) | solo el trabajo de imágenes y Trivy, sin push: detecta vulnerabilidades publicadas después del último cambio | igual que el anterior. Si una ejecución programada falla, GitHub avisa por correo |
 
 **Por qué dos programados.** El 2026-12-07, la ejecución del lunes terminó en `startup_failure` sin llegar a crear ningún trabajo: la anotación es un error interno de GitHub, y ese día GitHub abrió un incidente de Actions. GitHub mandó el correo del fallo, pero no la relanza, así que esa semana no hubo análisis. El jueves es el respaldo: si falla uno, el otro sigue analizando esa semana. Va a una hora poco redonda porque a las horas en punto se acumulan los programados de todo GitHub y se retrasan (los del lunes ya empiezan unas 12 h tarde).
 
-**Política de vulnerabilidades.** Se falla solo con lo que tiene arreglo: lo que no lo tiene no se puede corregir actualizando, y bloquear por ello dejaría el CI en rojo sin nada que hacer. Lo que no tiene arreglo sale en el informe completo del resumen de cada ejecución. Las excepciones van en `.trivyignore.yaml`, solo para lo que no afecta a este proyecto y nunca para tapar algo roto. Cada una lleva el motivo, la condición que la hace válida (p. ej. «mientras nginx no use HTTP/2») y una fecha de caducidad: al caducar, el CI vuelve a fallar y obliga a revisarla. Las condiciones de las de nginx no se quedan en un comentario: `scripts/comprobar_nginx.py` las comprueba en cada ejecución y cada excepción dice que la protege (un test falla si una excepción de nginx no la nombra). Comprobado: con las excepciones caducadas, o quitando una, Trivy vuelve a fallar con exactamente esas vulnerabilidades; y con `ssi on;` en `web/nginx.conf`, fallan los tests y la comprobación sobre la imagen.
+**Política de vulnerabilidades.** Se falla solo con lo que tiene arreglo: lo que no lo tiene no se puede corregir actualizando, y bloquear por ello dejaría el CI en rojo sin nada que hacer. Lo que no tiene arreglo sale en el informe completo del resumen de cada ejecución. Las excepciones van en `.trivyignore.yaml` (desde el 2026-12-25 no hay ninguna), solo para lo que no afecta a este proyecto y nunca para tapar algo roto. Cada una lleva el motivo, la condición que la hace válida (p. ej. «mientras nginx no use HTTP/2») y una fecha de caducidad: al caducar, el CI vuelve a fallar y obliga a revisarla. Las condiciones de las de nginx no se quedan en un comentario: `scripts/comprobar_nginx.py` las comprueba en cada ejecución y cada excepción dice que la protege (un test falla si una excepción de nginx no la nombra). Comprobado: con las excepciones caducadas, o quitando una, Trivy vuelve a fallar con exactamente esas vulnerabilidades; y con `ssi on;` en `web/nginx.conf`, fallan los tests y la comprobación sobre la imagen.
 
 **Falsos positivos de Gitleaks.** Son 7, cada uno excluido por su huella exacta (commit, fichero, regla y línea) en `.gitleaksignore`: tres valores de ejemplo de la documentación de Kubernetes del corpus, tres cadenas de dos tests y un comentario del propio `.gitleaksignore` que repetía una de esas cadenas. Comprobado: un secreto nuevo, en una copia del repositorio, sigue haciendo fallar el análisis.
 
@@ -571,7 +573,7 @@ docker-compose.yml     API + frontend (y Ollama opcional, con el perfil ollama)
 .github/workflows/     CI (tests, Gitleaks y Trivy, y análisis programado de las imágenes, lunes y jueves) y publicación de la demo en GitHub Pages
 .trivyignore.yaml      excepciones de Trivy, con motivo, condición y caducidad
 .gitleaksignore        falsos positivos de Gitleaks, por huella exacta
-tests/                 tests del grafo (LLM simulado), de la fusión RRF, del filtro por permisos, de las mitigaciones, de la fábrica del LLM, del servidor MCP, de la API, de la grabación de la demo y de la configuración de nginx
+tests/                 tests del grafo (LLM simulado), de la fusión RRF, del filtro por permisos, de las mitigaciones, de la fábrica del LLM, del servidor MCP, de la API, de la grabación de la demo, de los kernels desactivados y de la configuración de nginx
 docs/arquitectura.md   piezas, diagramas y recorrido de una pregunta
 docs/decisiones.md     decisiones técnicas, con alternativas y fuente
 docs/problemas.md      problemas resueltos durante el desarrollo

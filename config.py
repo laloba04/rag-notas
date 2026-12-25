@@ -7,6 +7,11 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+# transformers 5.25 trae kernels, que puede descargar código del Hub y ejecutarlo al cargar un modelo.
+# Hoy no lo hace porque vamos en CPU; con esto no depende del hardware. Fijo aquí y no en .env, para que
+# una línea olvidada no lo active. El Dockerfile pone lo mismo.
+os.environ["USE_HUB_KERNELS"] = "NO"
+
 # Frase fija cuando la documentación no cubre la pregunta (la usan generate.py y el grafo).
 NO_LO_TENGO = "No lo tengo en la documentación."
 

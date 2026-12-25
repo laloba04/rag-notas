@@ -121,7 +121,7 @@ Cada decisión con las alternativas que había, por qué se eligió y qué conse
 ### 15. Dependencias del grafo inyectadas (LLM y búsqueda)
 
 - **Alternativas:** Tests contra Ollama y los modelos reales.
-- **Por qué:** Los tests prueban el enrutado con funciones simuladas, sin Ollama ni modelos (234 tests de Python en ~5 s, contando los de RRF, permisos, prompt injection, la fábrica del LLM, el bloqueo hacia proveedores externos, las métricas, el juez, el servidor MCP, la API y las condiciones de las excepciones de nginx; el frontend tiene 56 más, con Vitest, en ~4 s)
+- **Por qué:** Los tests prueban el enrutado con funciones simuladas, sin Ollama ni modelos (243 tests de Python en ~5 s, contando los de RRF, permisos, prompt injection, la fábrica del LLM, el bloqueo hacia proveedores externos, las métricas, el juez, el servidor MCP, la API, los kernels desactivados y las condiciones de las excepciones de nginx; el frontend tiene 56 más, con Vitest, en ~4 s)
 - **Consecuencias:** Los tests corren en el CI sin `.env`, sin `chroma/` y sin modelos.
 - **Fuente:** `grafo.py`, `tests/test_grafo.py`; commits `c8ae3ff` y `f67b36c`
 
@@ -314,5 +314,5 @@ Cada decisión con las alternativas que había, por qué se eligió y qué conse
 
 - **Alternativas:** Excepciones sin fecha, o con la condición solo escrita en un comentario (así estaban hasta el 2026-12-10).
 - **Por qué:** Cada excepción lleva el motivo, la condición que la hace válida y una fecha de caducidad: al caducar, el CI vuelve a fallar y obliga a revisarla. Una condición escrita solo en un comentario dejó de cumplirse sin que nadie lo viera (ver `docs/problemas.md`); desde entonces `scripts/comprobar_nginx.py` falla si nginx usa alguna directiva que invalide una excepción.
-- **Consecuencias:** Mientras no haya imagen de nginx con el arreglo, hay que revisar las excepciones cada vez que caducan. La comprobación corre en los tests (sobre `web/nginx.conf`) y en el CI (sobre `nginx -T` de la imagen).
+- **Consecuencias:** Hay que revisar las excepciones cada vez que caducan. Las 6 de nginx 1.30.6 se quitaron el 2026-12-25, al pasar a nginx 1.30.9, y ahora no hay ninguna; la comprobación se queda para la próxima. Corre en los tests (sobre `web/nginx.conf`) y en el CI (sobre `nginx -T` de la imagen).
 - **Fuente:** `.trivyignore.yaml`, `scripts/comprobar_nginx.py`, `tests/test_comprobar_nginx.py`; commits `556b0c6` y `69c54d3`

@@ -16,11 +16,14 @@ RUN /opt/venv/bin/pip install -r requirements.txt
 # --- Etapa 2: ejecución ---
 FROM ${PYTHON_IMAGEN}
 # HF_HOME: los modelos (embeddings y reranker) van a un volumen, no a la imagen (ver docker-compose.yml).
+# USE_HUB_KERNELS=NO: transformers 5.25 trae kernels, que puede descargar código del Hub y ejecutarlo al
+# cargar un modelo. Hoy no lo hace porque vamos en CPU; con esto no depende del hardware.
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HF_HOME=/modelos \
     HF_HUB_DISABLE_TELEMETRY=1 \
+    USE_HUB_KERNELS=NO \
     HOME=/tmp
 
 # Parches de seguridad del sistema publicados después de la imagen base (el CI falla con los HIGH
