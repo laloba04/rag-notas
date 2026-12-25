@@ -11,7 +11,8 @@ COPY . .
 RUN npx ng build
 
 # nginx-unprivileged: corre como usuario sin privilegios (uid 101) y escucha en el 8080.
-FROM nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+# Se publica en nginx/nginx-unprivileged: la cuenta antigua, nginxinc/, se quedó en la 1.30.6.
+FROM nginx/nginx-unprivileged:1.30.9-alpine@sha256:b21a4fb0c5ab736b3f6f6f268d1b99880a1e5b3d45bab58791280ec317aaa25d
 # Parches de seguridad de Alpine publicados después de la imagen base (el CI falla con los HIGH o
 # CRITICAL que tengan arreglo). Hace falta root para instalarlos; después se vuelve al usuario de nginx.
 USER root

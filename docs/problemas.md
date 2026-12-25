@@ -112,9 +112,21 @@ Problemas encontrados al construir rag-notas, cómo se resolvieron y dónde est�
 
 ### Una condición de las excepciones de Trivy dejó de cumplirse sin que nadie lo viera
 
-- **Problema:** el 2026-12-02 caducaron las 6 excepciones de nginx 1.30.6 y el CI falló. Al revisarlas, la condición de CVE-2026-123634 ("mientras `proxy_pass` apunte a un nombre fijo") ya no se cumplía desde el commit `4685dd8`, que añadió `resolver` y un `proxy_pass` con variable. Nadie lo revisó porque la condición solo estaba escrita en un comentario. La imagen `nginx-unprivileged` con nginx 1.30.7 seguía sin publicarse.
+- **Problema:** el 2026-12-02 caducaron las 6 excepciones de nginx 1.30.6 y el CI falló. Al revisarlas, la condición de CVE-2026-123634 ("mientras `proxy_pass` apunte a un nombre fijo") ya no se cumplía desde el commit `4685dd8`, que añadió `resolver` y un `proxy_pass` con variable. Nadie lo revisó porque la condición solo estaba escrita en un comentario. Se concluyó también que la imagen `nginx-unprivileged` con nginx 1.30.7 seguía sin publicarse, y no era verdad (ver el problema siguiente).
 - **Solución:** la vulnerabilidad sigue sin aplicar, porque además necesita subpeticiones y esta configuración no crea ninguna. Se reescribió la condición y se amplió la caducidad hasta el 2026-12-24, con el plan de pasar a la imagen oficial de nginx 1.30.9 si para entonces no hay imagen. `scripts/comprobar_nginx.py` falla si nginx usa alguna directiva que invalide una excepción, en los tests (sobre `web/nginx.conf`) y en el CI (sobre `nginx -T` de la imagen). Control negativo: con `ssi on;` fallan los dos.
 - **Fuente:** `.trivyignore.yaml`, `scripts/comprobar_nginx.py`, `tests/test_comprobar_nginx.py`, `.github/workflows/ci.yml`; commit `69c54d3`.
+
+### La imagen de nginx que "no existía" se había mudado de cuenta
+
+- **Problema:** la revisión del 2026-12-10 concluyó que la imagen sin root de nginx 1.30.7 no estaba publicada, y se amplió la caducidad de las 6 excepciones. Se había buscado en `nginxinc/nginx-unprivileged`, la cuenta antigua de Docker Hub. Desde la 1.30.6, la rama estable se publica en `nginx/nginx-unprivileged`, y allí la 1.30.7 estaba desde el 2026-11-18.
+- **Solución:** `web/Dockerfile` usa `nginx/nginx-unprivileged:1.30.9-alpine`, fijada por digest, y se quitaron las 6 excepciones. La 1.30.9 se publicó el 2026-12-09 (más de dos semanas); el digest fijado es de la reconstrucción del 2026-12-21 de esa misma versión. Comprobado: sigue con uid 101, en el 8080 y con el pid en `/tmp`, y Trivy no encuentra vulnerabilidades HIGH ni CRITICAL en la imagen web. Lección: cuando una imagen "no se actualiza", leer el README de su repositorio antes de dar por hecho que no existe.
+- **Fuente:** `web/Dockerfile`, `.trivyignore.yaml`; README de `nginx/docker-nginx-unprivileged` (sección "Image Registries") y su run 48351673175, que publicó la 1.30.9.
+
+### El fallo de una imagen en Trivy tapaba el de la otra
+
+- **Problema:** el 2026-12-24 caducaban las excepciones de nginx y el CI falló, pero no por nginx: falló la imagen de la API, por CVE-2026-150312 (pypdf 6.21.4) y CVE-2026-145808 (transformers 5.17.0). El bucle de Trivy paraba en la primera imagen que fallaba, así que la web ni se analizó. En local, la web también fallaba, por las 6 de nginx.
+- **Solución:** el paso analiza todas las imágenes, apunta las que fallan y falla al final. pypdf sube a 7.2.0 y transformers a 5.25.0. Esa versión de transformers pide `huggingface-hub` 2.4 o superior, y sentence-transformers 6.1.0 y tokenizers 0.23.2 no admitían la 2.x: suben también, a 6.2.0 y 0.23.3. La evaluación de recuperación da los mismos puestos en las 23 preguntas, y Trivy no encuentra nada HIGH ni CRITICAL con arreglo en ninguna de las dos imágenes.
+- **Fuente:** `.github/workflows/ci.yml`, `requirements.txt`, `eval/resultados/2026-12-25_1603` a `_1610`; run 51659427964.
 
 ### La ejecución semanal del CI falló por un error interno de GitHub
 

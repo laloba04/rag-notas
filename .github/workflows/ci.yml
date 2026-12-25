@@ -103,9 +103,10 @@ jobs:
           docker build -t rag-notas-api:ci .
           docker build -t rag-notas-web:ci web
           docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep ':ci'
-      # Las excepciones de nginx en .trivyignore.yaml valen mientras nginx no use ciertas funciones
-      # (mail, HTTP/2, TLS, subpeticiones...). Se comprueba sobre la configuración efectiva de la
-      # imagen (la de la imagen base más la nuestra), no solo sobre el fichero del repo.
+      # Una excepción de nginx en .trivyignore.yaml solo vale mientras nginx no use ciertas funciones
+      # (mail, HTTP/2, TLS, subpeticiones...). Ahora no hay ninguna, pero el paso se queda para la
+      # próxima. Se comprueba sobre la configuración efectiva de la imagen (la de la imagen base más
+      # la nuestra), no solo sobre el fichero del repo.
       - name: Condiciones de las excepciones de nginx (nginx -T)
         run: >-
           docker run --rm --entrypoint nginx rag-notas-web:ci -T
@@ -116,15 +117,23 @@ jobs:
           config --quiet --severity HIGH,CRITICAL --exit-code 1 /repo
       # Falla con vulnerabilidades HIGH o CRITICAL que ya tengan arreglo. Las excepciones, con motivo,
       # condición y fecha de caducidad, están en .trivyignore.yaml.
+      # Escanea todas las imágenes y falla al final: el 2026-12-24 el bucle paraba en la primera que
+      # fallaba (la API) y no llegó a analizar la web, que también tenía vulnerabilidades.
       - name: Vulnerabilidades con arreglo (falla con HIGH o CRITICAL)
         run: |
           mkdir -p "$HOME/.cache/trivy"
+          fallidas=""
           for imagen in rag-notas-api:ci rag-notas-web:ci; do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
               -v "$HOME/.cache/trivy:/root/.cache/trivy" -v "$PWD:/repo:ro" "$TRIVY_IMAGEN" \
               image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
-              --ignorefile /repo/.trivyignore.yaml --exit-code 1 "$imagen"
+              --ignorefile /repo/.trivyignore.yaml --exit-code 1 "$imagen" \
+              || fallidas="$fallidas $imagen"
           done
+          if [ -n "$fallidas" ]; then
+            echo "::error::Vulnerabilidades HIGH o CRITICAL con arreglo en:$fallidas"
+            exit 1
+          fi
       # Informe completo (también lo que aún no tiene arreglo) en el resumen de la ejecución. No falla.
       - name: Informe completo en el resumen
         if: always()

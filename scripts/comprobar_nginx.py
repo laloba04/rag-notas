@@ -12,6 +12,9 @@ fallan solas:
 En el CI se pasa sobre la salida de "nginx -T" de la imagen (la configuración efectiva: la de la
 imagen base más la nuestra). tests/test_comprobar_nginx.py la pasa sobre los ficheros del repo.
 Solo usa la biblioteca estándar, para poder ejecutarse en el runner sin instalar nada.
+
+Desde el 2026-12-25 (nginx 1.30.9) no hay excepciones de nginx. La lista PROHIBIDAS es la de las de
+1.30.6 y se queda como guardia para la próxima: una excepción nueva tiene que añadir aquí su condición.
 """
 import sys
 
