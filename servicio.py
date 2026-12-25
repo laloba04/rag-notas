@@ -90,10 +90,10 @@ def cargar_modelos():
 def contar_fragmentos():
     """Fragmentos de la colección sin cargar el modelo de embeddings (para /salud). None si no
     existe la colección."""
-    import chromadb
     import chromadb.errors
+    import retrieve
     try:
-        return chromadb.PersistentClient(path="./chroma").get_collection("docs").count()
+        return retrieve.cliente_chroma().get_collection("docs").count()
     except chromadb.errors.NotFoundError:
         return None
 

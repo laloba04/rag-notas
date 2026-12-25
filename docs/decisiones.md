@@ -121,7 +121,7 @@ Cada decisión con las alternativas que había, por qué se eligió y qué conse
 ### 15. Dependencias del grafo inyectadas (LLM y búsqueda)
 
 - **Alternativas:** Tests contra Ollama y los modelos reales.
-- **Por qué:** Los tests prueban el enrutado con funciones simuladas, sin Ollama ni modelos (243 tests de Python en ~5 s, contando los de RRF, permisos, prompt injection, la fábrica del LLM, el bloqueo hacia proveedores externos, las métricas, el juez, el servidor MCP, la API, los kernels desactivados y las condiciones de las excepciones de nginx; el frontend tiene 56 más, con Vitest, en ~4 s)
+- **Por qué:** Los tests prueban el enrutado con funciones simuladas, sin Ollama ni modelos (245 tests de Python en ~5 s, contando los de RRF, permisos, prompt injection, la fábrica del LLM, el bloqueo hacia proveedores externos, las métricas, el juez, el servidor MCP, la API, los kernels desactivados y las condiciones de las excepciones de nginx; el frontend tiene 56 más, con Vitest, en ~4 s)
 - **Consecuencias:** Los tests corren en el CI sin `.env`, sin `chroma/` y sin modelos.
 - **Fuente:** `grafo.py`, `tests/test_grafo.py`; commits `c8ae3ff` y `f67b36c`
 

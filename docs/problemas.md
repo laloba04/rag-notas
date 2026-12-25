@@ -70,6 +70,12 @@ Problemas encontrados al construir rag-notas, cómo se resolvieron y dónde est�
 - **Solución:** `/salud` no usa el cerrojo y responde aunque haya una consulta en curso. `modelos_cargados` solo pasa a `true` tras una búsqueda de calentamiento completa.
 - **Fuente:** `tests/test_api.py` (`test_salud_responde_aunque_haya_una_consulta_en_curso`), `servicio.py` (`cargar_modelos`), `api.py`; commit `f358149`.
 
+### Dos `/salud` a la vez al arrancar daban 500
+
+- **Problema:** si al arrancar llegaban dos peticiones a la vez (se vio al coincidir una petición con el healthcheck), `/salud` podía dar 500; después se recuperaba solo. Cada `/salud` creaba su propio `PersistentClient`, y Chroma 1.5.9 apunta la ruta como abierta antes de terminar de abrirla: el segundo hilo usaba un cliente a medias (`'RustBindingsAPI' object has no attribute 'bindings'`) y, al fallar, lo quitaba de la lista compartida, con lo que también podía fallar el primero (`KeyError: './chroma'`). Con dos peticiones lanzadas a la vez en contenedores de solo lectura recién arrancados, las dos daban 500 en 6 de 6 arranques.
+- **Solución:** `retrieve.cliente_chroma()` abre Chroma una sola vez por proceso, con un cerrojo propio, y lo usan `/salud` y la búsqueda. No es el cerrojo de las consultas, así que `/salud` sigue sin hacer cola. Con el arreglo, 200 en las dos peticiones en 6 de 6 arranques, y sin concurrencia `/salud` responde lo mismo que antes, también sin colección (503) y con la base de datos dañada (500). Los tests alargan 0,2 s la apertura de Chroma para que los dos hilos coincidan siempre; sin el arreglo fallan.
+- **Fuente:** `retrieve.py` (`cliente_chroma`), `servicio.py` (`contar_fragmentos`), `tests/test_api.py` (`test_dos_salud_a_la_vez_al_arrancar_responden_las_dos`, `test_salud_mientras_la_busqueda_abre_la_coleccion`); prueba manual en Docker del 2026-12-25.
+
 ## Docker
 
 ### El límite por IP se documentó como "la décima" y era la 11.ª

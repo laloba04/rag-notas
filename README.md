@@ -467,7 +467,7 @@ python evaluate.py --juzgar       # juez de fidelidad y corrección sobre los ú
 python evaluate.py --acuerdo eval/revision/<fichero>.json  # % de acuerdo con el juez, tras revisar la muestra a mano
 python scripts/prueba_injection.py  # 6 ataques de prompt injection, con y sin mitigaciones (~6 min)
 python scripts/probar_mcp.py      # el servidor MCP por stdio, con cuatro preguntas (necesita el LLM)
-python -m pytest                  # 243 tests sin LLM ni modelos (~5 s)
+python -m pytest                  # 245 tests sin LLM ni modelos (~5 s)
 (cd web && npx ng test --watch=false)  # 56 tests del frontend con Vitest (~4 s)
 ```
 

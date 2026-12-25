@@ -15,6 +15,7 @@ llegar al LLM, y el LLM no es un control de acceso.
 """
 import re
 import sys
+import threading
 import unicodedata
 
 import config
@@ -26,18 +27,36 @@ MODELO_RERANKER = "BAAI/bge-reranker-v2-m3"
 
 # Los modelos se cargan la primera vez que se usan, no al importar el módulo: así los tests
 # que no los necesitan no cargan ~4 GB y quien importe retrieve arranca rápido.
+_cliente = None
 _col = None
 _reranker = None
 _bm25 = {}          # un índice BM25 por combinación de niveles de acceso
 
 
+# Solo para abrir Chroma: nunca se tiene cogido mientras se carga un modelo o se busca, así que
+# /salud no espera a las consultas.
+_CERROJO_CLIENTE = threading.Lock()
+
+
+def cliente_chroma():
+    """El cliente de ./chroma, uno por proceso. Con cerrojo porque PersistentClient no se puede abrir
+    desde dos hilos a la vez: Chroma apunta la ruta como abierta antes de terminar de abrirla, y el
+    segundo hilo usa un cliente a medias. Si abrir falla no se guarda nada: se reintenta en la
+    siguiente llamada."""
+    global _cliente
+    with _CERROJO_CLIENTE:
+        if _cliente is None:
+            import chromadb
+            _cliente = chromadb.PersistentClient(path="./chroma")
+        return _cliente
+
+
 def coleccion():
     global _col
     if _col is None:
-        import chromadb
         from chromadb.utils import embedding_functions
         ef = embedding_functions.SentenceTransformerEmbeddingFunction(model_name=MODELO)
-        _col = chromadb.PersistentClient(path="./chroma").get_collection("docs", embedding_function=ef)
+        _col = cliente_chroma().get_collection("docs", embedding_function=ef)
     return _col
 
 

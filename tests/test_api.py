@@ -441,6 +441,62 @@ def test_salud_responde_aunque_haya_una_consulta_en_curso(cliente, monkeypatch):
         servicio.CERROJO.release()
 
 
+# --- Dos hilos que abren Chroma a la vez al arrancar ---
+
+@pytest.fixture
+def chroma_sin_abrir(monkeypatch, tmp_path):
+    """Un ./chroma de verdad con la colección "docs" (3 fragmentos), como recién arrancado el
+    proceso: nadie lo ha abierto. Abrirlo tarda 0,2 s más, para que los dos hilos coincidan siempre."""
+    import time
+    import chromadb
+    from chromadb.api.rust import RustBindingsAPI
+    from chromadb.api.shared_system_client import SharedSystemClient
+    chromadb.PersistentClient(path=str(tmp_path / "chroma")).create_collection("docs").add(
+        ids=["1", "2", "3"], embeddings=[[1.0, 0.0]] * 3, documents=["a", "b", "c"])
+    # Chroma guarda los sistemas abiertos en estos diccionarios, por ruta: vacíos solo en el test.
+    monkeypatch.setattr(SharedSystemClient, "_identifier_to_system", {})
+    monkeypatch.setattr(SharedSystemClient, "_identifier_to_refcount", {})
+    monkeypatch.setattr(retrieve, "_cliente", None)
+    monkeypatch.setattr(retrieve, "_col", None)
+    monkeypatch.chdir(tmp_path)
+    abrir = RustBindingsAPI.start
+
+    def abrir_lento(self):
+        time.sleep(0.2)
+        abrir(self)
+    monkeypatch.setattr(RustBindingsAPI, "start", abrir_lento)
+
+
+def a_la_vez(*funciones):
+    """Ejecuta cada función en su hilo, saliendo todas a la vez. Devuelve los resultados en orden."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    salida = threading.Barrier(len(funciones))
+
+    def lanzar(funcion):
+        salida.wait(5)
+        return funcion()
+    with ThreadPoolExecutor(len(funciones)) as hilos:
+        return [f.result(10) for f in [hilos.submit(lanzar, f) for f in funciones]]
+
+
+def test_dos_salud_a_la_vez_al_arrancar_responden_las_dos(cliente, chroma_sin_abrir, monkeypatch):
+    monkeypatch.setattr(servicio, "llm_responde", lambda: (True, True))
+    respuestas = a_la_vez(*[lambda: cliente.get("/salud")] * 2)
+    assert [r.status_code for r in respuestas] == [200, 200]
+    assert [r.json()["coleccion"]["fragmentos"] for r in respuestas] == [3, 3]
+
+
+def test_salud_mientras_la_busqueda_abre_la_coleccion(cliente, chroma_sin_abrir, monkeypatch):
+    # La precarga de modelos abre Chroma por retrieve.coleccion(), no por contar_fragmentos().
+    from chromadb.utils import embedding_functions
+    monkeypatch.setattr(embedding_functions, "SentenceTransformerEmbeddingFunction",
+                        lambda model_name: None)
+    monkeypatch.setattr(servicio, "llm_responde", lambda: (True, True))
+    r, fragmentos = a_la_vez(lambda: cliente.get("/salud"), lambda: retrieve.coleccion().count())
+    assert r.status_code == 200 and fragmentos == 3
+
+
 # --- Carga de modelos al arrancar ---
 
 @pytest.mark.parametrize("activada", [True, False])
